@@ -1,19 +1,24 @@
-import aiosqlite
 import os
 import random
+import libsql_experimental as libsql
 from typing import Optional
 
-DB_PATH = os.environ.get("DB_PATH", "watchlist.db")
+TURSO_URL   = os.environ["TURSO_URL"]
+TURSO_TOKEN = os.environ["TURSO_TOKEN"]
+
+
+def _row_to_dict(cursor, row) -> dict:
+    cols = [d[0] for d in cursor.description]
+    return dict(zip(cols, row))
 
 
 class Database:
     def __init__(self):
-        self._db: Optional[aiosqlite.Connection] = None
+        self._conn = None
 
     async def init(self):
-        self._db = await aiosqlite.connect(DB_PATH)
-        self._db.row_factory = aiosqlite.Row
-        await self._db.execute("""
+        self._conn = libsql.connect(TURSO_URL, auth_token=TURSO_TOKEN)
+        self._conn.execute("""
             CREATE TABLE IF NOT EXISTS watchlist (
                 id          INTEGER PRIMARY KEY AUTOINCREMENT,
                 title       TEXT    NOT NULL,
@@ -25,7 +30,15 @@ class Database:
                 added_at    TEXT    NOT NULL DEFAULT (datetime('now'))
             )
         """)
-        await self._db.commit()
+        self._conn.commit()
+
+    def _fetchall(self, cursor) -> list[dict]:
+        rows = cursor.fetchall()
+        return [_row_to_dict(cursor, r) for r in rows]
+
+    def _fetchone(self, cursor) -> Optional[dict]:
+        row = cursor.fetchone()
+        return _row_to_dict(cursor, row) if row else None
 
     async def add_item(
         self,
@@ -35,53 +48,49 @@ class Database:
         tmdb_id: Optional[int],
         added_by: str,
     ) -> int:
-        cursor = await self._db.execute(
+        cursor = self._conn.execute(
             """INSERT INTO watchlist (title, media_type, year, tmdb_id, added_by)
                VALUES (?, ?, ?, ?, ?)""",
             (title, media_type, year, tmdb_id, added_by),
         )
-        await self._db.commit()
+        self._conn.commit()
         return cursor.lastrowid
 
     async def get_items(self, watched: bool = False, media_type: Optional[str] = None) -> list[dict]:
         if media_type:
-            cursor = await self._db.execute(
+            cursor = self._conn.execute(
                 "SELECT * FROM watchlist WHERE watched = ? AND media_type = ? ORDER BY title",
                 (1 if watched else 0, media_type),
             )
         else:
-            cursor = await self._db.execute(
+            cursor = self._conn.execute(
                 "SELECT * FROM watchlist WHERE watched = ? ORDER BY media_type, title",
                 (1 if watched else 0,),
             )
-        rows = await cursor.fetchall()
-        return [dict(r) for r in rows]
+        return self._fetchall(cursor)
 
     async def get_item(self, item_id: int) -> Optional[dict]:
-        cursor = await self._db.execute(
+        cursor = self._conn.execute(
             "SELECT * FROM watchlist WHERE id = ?", (item_id,)
         )
-        row = await cursor.fetchone()
-        return dict(row) if row else None
+        return self._fetchone(cursor)
 
     async def mark_watched(self, item_id: int):
-        await self._db.execute(
+        self._conn.execute(
             "UPDATE watchlist SET watched = 1 WHERE id = ?", (item_id,)
         )
-        await self._db.commit()
+        self._conn.commit()
 
     async def delete_item(self, item_id: int):
-        await self._db.execute("DELETE FROM watchlist WHERE id = ?", (item_id,))
-        await self._db.commit()
+        self._conn.execute("DELETE FROM watchlist WHERE id = ?", (item_id,))
+        self._conn.commit()
 
     async def get_random_item(self) -> Optional[dict]:
-        cursor = await self._db.execute(
+        cursor = self._conn.execute(
             "SELECT * FROM watchlist WHERE watched = 0"
         )
-        rows = await cursor.fetchall()
-        if not rows:
-            return None
-        return dict(random.choice(rows))
+        rows = self._fetchall(cursor)
+        return random.choice(rows) if rows else None
 
 
 db = Database()
