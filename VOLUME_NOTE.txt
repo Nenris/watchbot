@@ -1,0 +1,6 @@
+# Этот файл нужен для того, чтобы Railway знал,
+# что папка /data должна быть постоянным диском (Persistent Volume).
+# Настраивается в Dashboard → твой сервис → Volumes → Add Volume → mount path: /data
+
+# В переменных окружения Railway укажи:
+# DB_PATH=/data/watchlist.db
